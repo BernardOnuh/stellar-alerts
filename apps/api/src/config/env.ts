@@ -24,6 +24,9 @@ export const SECRET_ENV_KEYS: readonly string[] = [
   "ARCHIVE_ACCESS_KEY_ID",
   "BREAK_GLASS_TOKEN_SECRET",
   "THREAT_INTEL_FEEDS",
+  "META_WHATSAPP_ACCESS_TOKEN",
+  "META_WHATSAPP_APP_SECRET",
+  "META_WHATSAPP_WEBHOOK_VERIFY_TOKEN",
 ];
 
 const envSchema = z.object({
@@ -42,6 +45,15 @@ const envSchema = z.object({
   // it, the Snooze button's click is still verified and recorded, but the
   // modal silently cannot be shown.
   SLACK_BOT_TOKEN: z.string().min(1).optional(),
+  // Meta WhatsApp Business Cloud API (#1177). All three optional so the API
+  // stays bootable without it configured; the dispatcher and webhook route
+  // fail closed (skip / 503) when any is missing, matching Slack's pattern.
+  META_WHATSAPP_ACCESS_TOKEN: z.string().min(1).optional(),
+  META_WHATSAPP_PHONE_NUMBER_ID: z.string().min(1).optional(),
+  // Signs incoming webhook callbacks (X-Hub-Signature-256).
+  META_WHATSAPP_APP_SECRET: z.string().min(1).optional(),
+  // Echoed back during the GET subscription handshake.
+  META_WHATSAPP_WEBHOOK_VERIFY_TOKEN: z.string().min(1).optional(),
   REDIS_URL: z.string().url(),
   REDIS_SENTINELS: z.string().optional(),
   REDIS_SENTINEL_ADDRESSES: z.string().optional(),
