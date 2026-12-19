@@ -27,6 +27,9 @@ export const SECRET_ENV_KEYS: readonly string[] = [
   "META_WHATSAPP_ACCESS_TOKEN",
   "META_WHATSAPP_APP_SECRET",
   "META_WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+  "DATADOG_API_KEY",
+  "GRAFANA_ONCALL_WEBHOOK_URL",
+  "INCIDENT_IO_API_KEY",
 ];
 
 const envSchema = z.object({
@@ -54,6 +57,15 @@ const envSchema = z.object({
   META_WHATSAPP_APP_SECRET: z.string().min(1).optional(),
   // Echoed back during the GET subscription handshake.
   META_WHATSAPP_WEBHOOK_VERIFY_TOKEN: z.string().min(1).optional(),
+  // SRE incident-management router (#1178). Each is independently optional:
+  // the router only dispatches to the adapters whose config is present, so a
+  // workspace can wire up just one of Datadog/Grafana OnCall/Incident.io.
+  DATADOG_API_KEY: z.string().min(1).optional(),
+  DATADOG_SITE: z.string().min(1).optional().default("datadoghq.com"),
+  GRAFANA_ONCALL_WEBHOOK_URL: z.string().url().optional(),
+  INCIDENT_IO_API_KEY: z.string().min(1).optional(),
+  // Required by Incident.io's Alert Events API alongside the API key.
+  INCIDENT_IO_ALERT_SOURCE_CONFIG_ID: z.string().min(1).optional(),
   REDIS_URL: z.string().url(),
   REDIS_SENTINELS: z.string().optional(),
   REDIS_SENTINEL_ADDRESSES: z.string().optional(),
