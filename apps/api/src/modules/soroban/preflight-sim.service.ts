@@ -246,7 +246,7 @@ function describeTrustLineAsset(asset: xdr.TrustLineAsset): string {
       return `${trimCode(a.assetCode())}:${accountIdToString(a.issuer())}`;
     }
     default:
-      return `pool:${asset.liquidityPoolId().toString('hex')}`;
+      return `pool:${Buffer.from(asset.liquidityPoolId() as unknown as Uint8Array).toString('hex')}`;
   }
 }
 

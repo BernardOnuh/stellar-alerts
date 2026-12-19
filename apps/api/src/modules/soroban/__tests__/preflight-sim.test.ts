@@ -420,6 +420,13 @@ describe('state change decoding', () => {
     expect(report.stateChanges[0]!.after!.value).toMatchObject({ truncated: true });
   });
 
+  it('describes a liquidity pool share trustline by pool id', () => {
+    const poolKey = xdr.LedgerKey.trustline(
+      new xdr.LedgerKeyTrustLine({ accountId: pk(ALICE), asset: xdr.TrustLineAsset.assetTypePoolShare(Buffer.alloc(32, 0xab)) }),
+    );
+    expect(describeLedgerKey(poolKey).label).toBe(`trustline ${ALICE} pool:${'ab'.repeat(32)}`);
+  });
+
   it('describes ledger keys of other entry types without throwing', () => {
     const info = describeLedgerKey(xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: Buffer.alloc(32, 3) })));
     expect(info).toMatchObject({ entryType: 'contractCode' });
