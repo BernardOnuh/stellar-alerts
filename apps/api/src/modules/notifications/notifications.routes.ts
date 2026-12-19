@@ -7,6 +7,9 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { notificationsController } from './notifications.controller';
 import { telegramMiniAppController } from './telegram-miniapp.controller';
 import { authenticateHook } from '../../middleware/auth.middleware';
+import { env } from '../../config/env';
+import { prisma } from '../../lib/prisma';
+import { verifyEmailActionToken } from './signed-email-actions.service';
 
 async function verifyTelegramBotSecretHook(request: FastifyRequest, reply: FastifyReply) {
   const configuredSecret = process.env.TELEGRAM_BOT_WEBHOOK_SECRET?.trim();
@@ -30,7 +33,95 @@ async function verifyTelegramBotSecretHook(request: FastifyRequest, reply: Fasti
   }
 }
 
+function emailActionParams(request: FastifyRequest): {
+  userId: unknown;
+  action: unknown;
+  expires: unknown;
+  sig: unknown;
+} {
+  const source: Record<string, unknown> =
+    request.method === 'GET'
+      ? (request.query as Record<string, unknown>)
+      : (request.body as Record<string, unknown>) ?? {};
+  return {
+    userId: source.userId,
+    action: source.action,
+    expires: typeof source.expires === 'string' ? Number(source.expires) : source.expires,
+    sig: source.sig,
+  };
+}
+
+/**
+ * `GET /notifications/email-action` — the safe preview an inbox's link
+ * scanner or a curious click lands on. Verifies the token so the rendered
+ * confirmation reflects a real, unexpired action, but mutates nothing:
+ * RFC 8058 requires the actual unsubscribe/snooze to happen only on
+ * `POST`, precisely so an automated scanner following `GET` links cannot
+ * trigger it by accident.
+ */
+async function previewEmailAction(request: FastifyRequest, reply: FastifyReply) {
+  const { userId, action, expires, sig } = emailActionParams(request);
+  const result = verifyEmailActionToken(env.JWT_SECRET, userId, action, expires, sig);
+
+  if (result.status !== 'valid') {
+    return reply.status(400).send({ error: `Invalid or expired link (${result.status})` });
+  }
+
+  return reply.status(200).send({
+    action: result.action,
+    confirmUrl: request.url,
+    message:
+      result.action === 'unsubscribe'
+        ? 'Click confirm to stop all alert emails to this address.'
+        : 'Click confirm to pause alert emails to this address for 24 hours.',
+  });
+}
+
+/**
+ * `POST /notifications/email-action` — the actual one-click mutation.
+ * Unauthenticated by design (the signed token is the authentication), and
+ * scoped by the token to exactly the one user and action it was minted
+ * for, so it can never be used to touch another user's preferences or an
+ * action other than the one named in the link.
+ */
+async function applyEmailAction(request: FastifyRequest, reply: FastifyReply) {
+  const { userId, action, expires, sig } = emailActionParams(request);
+  const result = verifyEmailActionToken(env.JWT_SECRET, userId, action, expires, sig);
+
+  if (result.status !== 'valid') {
+    return reply.status(400).send({ error: `Invalid or expired link (${result.status})` });
+  }
+
+  if (result.action === 'unsubscribe') {
+    await prisma.notificationPreference.updateMany({
+      where: { userId: result.userId },
+      data: { emailEnabled: false },
+    });
+  } else {
+    await prisma.notificationPreference.updateMany({
+      where: { userId: result.userId },
+      data: { emailSnoozedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000) },
+    });
+  }
+
+  return reply.status(200).send({ applied: result.action });
+}
+
 export async function notificationsRoutes(app: FastifyInstance) {
+  // RFC 8058 one-click email unsubscribe/snooze action handler (#1129).
+  // No authenticateHook: the signed token in the link is the credential.
+  app.get(
+    '/notifications/email-action',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    previewEmailAction
+  );
+
+  app.post(
+    '/notifications/email-action',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    applyEmailAction
+  );
+
   // Notification Preferences (MFA protected update)
   app.post(
     '/notifications/preferences',

@@ -3,6 +3,8 @@ import { join } from 'path';
 import { prisma } from '../lib/prisma';
 import { emailService } from '../services/email.service';
 import { createLogger } from '../lib/logger';
+import { env } from '../config/env';
+import { buildListUnsubscribeHeaders } from '../modules/notifications/signed-email-actions.service';
 
 const logger = createLogger({ module: 'DigestWorker' });
 
@@ -119,6 +121,18 @@ async function buildUserDigestSummary(
   };
 }
 
+/**
+ * Builds the `List-Unsubscribe`/`List-Unsubscribe-Post` headers for one
+ * recipient's digest email (#1129), so Gmail/Apple Mail/Yahoo's one-click
+ * unsubscribe requirement is satisfied on every recurring alert email this
+ * worker sends, not only ones a future per-template integration remembers
+ * to add it to.
+ */
+function digestUnsubscribeHeaders(userId: string): Record<string, string> {
+  const headers = buildListUnsubscribeHeaders(env.JWT_SECRET, userId, `${env.APP_URL}/notifications/email-action`);
+  return { ...headers };
+}
+
 export async function compileDigestSummaries(
   windowStart: Date,
   windowEnd: Date,
@@ -126,6 +140,10 @@ export async function compileDigestSummaries(
   const users = await prisma.user.findMany({
     where: {
       notifyPrefs: { is: { emailEnabled: true } },
+      OR: [
+        { notifyPrefs: { is: { emailSnoozedUntil: null } } },
+        { notifyPrefs: { is: { emailSnoozedUntil: { lte: new Date() } } } },
+      ],
     },
     select: {
       id: true,
@@ -192,6 +210,7 @@ export async function runDigestWorker(now: Date = new Date()): Promise<{ sent: n
         subject: 'Your 24-hour Stellar Alerts digest',
         html,
         text: `Payments received: ${summary.totalPaymentsReceived}\nTotal volume: ${summary.totalVolume}\nAlerts: ${summary.securityAlerts.length}`,
+        unsubscribeHeaders: digestUnsubscribeHeaders(summary.userId),
       });
       sent += 1;
     } catch (error) {
@@ -218,11 +237,14 @@ export const digestWorker = {
   },
   async processUser(
     userId: string,
-    prefs: { emailEnabled?: boolean },
+    prefs: { emailEnabled?: boolean; emailSnoozedUntil?: Date | null },
     options: { force?: boolean } = {},
   ): Promise<{ sent: boolean; reason?: string }> {
     if (!prefs?.emailEnabled && !options.force) {
       return { sent: false, reason: 'email_disabled' };
+    }
+    if (prefs?.emailSnoozedUntil && prefs.emailSnoozedUntil.getTime() > Date.now() && !options.force) {
+      return { sent: false, reason: 'email_snoozed' };
     }
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -248,6 +270,7 @@ export const digestWorker = {
       subject: 'Your 24-hour Stellar Alerts digest',
       html,
       text: `Payments received: ${summary.totalPaymentsReceived}\nTotal volume: ${summary.totalVolume}\nAlerts: ${summary.securityAlerts.length}`,
+      unsubscribeHeaders: digestUnsubscribeHeaders(userId),
     });
     return { sent: true };
   },
