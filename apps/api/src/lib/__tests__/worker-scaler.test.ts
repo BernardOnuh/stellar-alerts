@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   MAX_WORKERS,
   MIN_WORKERS,
+  QUEUE_GROWTH_VELOCITY_THRESHOLD,
   WorkerScaler,
   type WorkerScalerOptions,
 } from '../worker-scaler';
@@ -118,6 +119,60 @@ describe('WorkerScaler (#915)', () => {
     const metrics = await scaler.collectMetrics();
     expect(metrics.redisQueueDepth).toBe(550);
     expect(scaler.makeDecision().direction).toBe('scale_up');
+  });
+
+  it('returns a null queueGrowthVelocity on the first sample (#736)', async () => {
+    const { scaler } = createScaler({ depths: { 'bull:queue:wait': 100 } });
+
+    const metrics = await scaler.collectMetrics();
+    expect(metrics.queueGrowthVelocity).toBeNull();
+  });
+
+  it('computes queueGrowthVelocity in jobs/sec between two samples (#736)', async () => {
+    let now = 0;
+    const depths: Record<string, number> = { 'bull:queue:wait': 100 };
+    const redis = { llen: vi.fn(async (key: string) => depths[key] ?? 0) } as any;
+    const scaler = new WorkerScaler(redis, MIN_WORKERS, {
+      queueKeys: Object.keys(depths),
+      eventLoopLagProvider: () => 0,
+      memoryPressureProvider: () => 0.1,
+      prometheus: { setWorkerConcurrency: vi.fn() },
+      now: () => now,
+    });
+
+    await scaler.collectMetrics();
+
+    now += 5_000; // 5 seconds later
+    depths['bull:queue:wait'] = 350; // +250 jobs over 5s = 50 jobs/sec
+
+    const metrics = await scaler.collectMetrics();
+    expect(metrics.queueGrowthVelocity).toBeCloseTo(50, 5);
+  });
+
+  it('scales up early when the backlog is growing fast, even below the absolute depth threshold (#736)', async () => {
+    let now = 1_000_000; // starts well past the cooldown window so the scale-up below isn't blocked
+    const depths: Record<string, number> = { 'bull:queue:wait': 50 };
+    const redis = { llen: vi.fn(async (key: string) => depths[key] ?? 0) } as any;
+    const scaler = new WorkerScaler(redis, MIN_WORKERS, {
+      queueKeys: Object.keys(depths),
+      eventLoopLagProvider: () => 1,
+      memoryPressureProvider: () => 0.1,
+      prometheus: { setWorkerConcurrency: vi.fn() },
+      now: () => now,
+    });
+
+    await scaler.collectMetrics();
+
+    now += 1_000; // 1 second later
+    depths['bull:queue:wait'] = 50 + (QUEUE_GROWTH_VELOCITY_THRESHOLD + 10); // well under QUEUE_BACKLOG_THRESHOLD
+
+    const metrics = await scaler.collectMetrics();
+    expect(metrics.redisQueueDepth).toBeLessThan(500);
+
+    const decision = scaler.makeDecision();
+    expect(decision.shouldScale).toBe(true);
+    expect(decision.direction).toBe('scale_up');
+    expect(decision.reason).toMatch(/jobs\/sec/);
   });
 
   it('uses real process memory and perf_hooks event-loop delay by default', async () => {

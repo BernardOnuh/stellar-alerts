@@ -93,6 +93,8 @@ import { extractFilterRules } from '../types/notification-preference';
 import type { AmlRiskAssessment, AmlTransactionEdge } from '@stellar-alerts/shared';
 import { muxedPayloadFieldsForPayment } from './muxed-normalizer';
 import { checkIncomingPaymentMemo } from '../modules/stellar/sep29-memo-guard.service';
+import { traceCallGraph, type CallGraphTraceResult } from '../lib/soroban/call-graph-tracer';
+import { xdr as stellarXdr } from 'stellar-sdk';
 
 const tracer = trace.getTracer('watcher-worker');
 
@@ -1800,6 +1802,28 @@ export async function inspectSorobanResourceUsage(input: ProfileInput) {
     return await resourceSaturationProfiler.profile(input);
   } catch (err) {
     log.warn({ txHash: input.txHash, err: err instanceof Error ? err.message : String(err) }, 'Resource profiling failed');
+    return null;
+  }
+}
+
+/**
+ * Soroban cross-contract call graph tracer: decodes a transaction's
+ * `TransactionMetaV3` diagnostic events and reconstructs the actual nested
+ * invocation tree the host executed (not just what was authorized), with
+ * per-hop contract, function, arguments and return value (#725). Returns
+ * null when the transaction carries no Soroban meta or diagnostic events
+ * (e.g. a classic payment, or an invocation submitted without the
+ * diagnostic-events XDR flag).
+ */
+export function inspectSorobanCallGraph(resultMetaXdr: string): CallGraphTraceResult | null {
+  try {
+    const meta = stellarXdr.TransactionMeta.fromXDR(resultMetaXdr, 'base64');
+    if (meta.switch() !== 3) return null;
+    const sorobanMeta = meta.v3().sorobanMeta();
+    if (!sorobanMeta) return null;
+    return traceCallGraph(sorobanMeta.diagnosticEvents());
+  } catch (err) {
+    log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Call graph tracing failed');
     return null;
   }
 }

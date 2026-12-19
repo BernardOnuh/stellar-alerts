@@ -42,6 +42,7 @@ import { env } from "./config/env";
 import metricsPlugin from "./plugins/metrics";
 import degradedModePlugin from "./plugins/degraded-mode";
 import responseTimePlugin from "./plugins/response-time";
+import securityHeadersPlugin from "./plugins/security-headers";
 import { AppError } from "./lib/errors";
 import { abiRegistryRoutes } from "./modules/soroban/abi-registry.routes";
 import { authTreeRoutes } from "./modules/soroban/auth-tree.routes";
@@ -199,6 +200,7 @@ export const buildApp = async () => {
   await app.register(metricsPlugin);
   await app.register(degradedModePlugin);
   await app.register(responseTimePlugin);
+  await app.register(securityHeadersPlugin);
 
   // Real-time WebSocket (/ws) + authenticated SSE push endpoint (GET /events)
   if (Object.keys(websocketModule).includes("default") && typeof websocketModule.default === "function") {

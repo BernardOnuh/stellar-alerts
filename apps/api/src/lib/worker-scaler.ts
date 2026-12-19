@@ -27,6 +27,8 @@ export const MAX_EVENT_LOOP_LAG_MS = 50;
 export const MEMORY_PRESSURE_THRESHOLD = 0.8;
 /** Redis queue backlog depth threshold before scaling up */
 export const QUEUE_BACKLOG_THRESHOLD = 500;
+/** Backlog growth rate (jobs/sec) that triggers an early scale-up, ahead of the absolute depth threshold */
+export const QUEUE_GROWTH_VELOCITY_THRESHOLD = 50;
 /** Cool-down period between scale decisions (ms) */
 export const SCALE_COOLDOWN_MS = 30_000;
 
@@ -47,6 +49,13 @@ export interface ScalingMetrics {
   memoryPressure: number;
   currentWorkers: number;
   timestamp: number;
+  /**
+   * Jobs/sec growth rate of `redisQueueDepth` since the previous sample
+   * (#736). Positive means the backlog is growing; negative means it's
+   * draining. `null` on the first sample, when there is no prior reading to
+   * diff against.
+   */
+  queueGrowthVelocity: number | null;
 }
 
 export interface ScalingDecision {
@@ -145,14 +154,36 @@ export class WorkerScaler extends EventEmitter {
     return total;
   }
 
+  /**
+   * Jobs/sec growth velocity of the backlog since the previous sample
+   * (#736), clamped to the real elapsed time so a sub-second scaling cycle
+   * can't blow the rate up toward infinity.
+   */
+  private computeQueueGrowthVelocity(
+    depth: number,
+    timestamp: number,
+  ): number | null {
+    const previous = this.state.lastMetrics;
+    if (!previous) return null;
+
+    const elapsedSeconds = (timestamp - previous.timestamp) / 1000;
+    if (elapsedSeconds <= 0) return null;
+
+    return (depth - previous.redisQueueDepth) / elapsedSeconds;
+  }
+
   /** Collects the metrics that drive the next scaling decision. */
   async collectMetrics(): Promise<ScalingMetrics> {
+    const redisQueueDepth = await this.readQueueDepth();
+    const timestamp = this.now();
+
     const metrics: ScalingMetrics = {
-      redisQueueDepth: await this.readQueueDepth(),
+      redisQueueDepth,
       eventLoopLagMs: this.readEventLoopLagMs(),
       memoryPressure: this.readMemoryPressure(),
       currentWorkers: this.state.currentConcurrency,
-      timestamp: this.now(),
+      timestamp,
+      queueGrowthVelocity: this.computeQueueGrowthVelocity(redisQueueDepth, timestamp),
     };
 
     this.state.lastMetrics = metrics;
@@ -172,7 +203,7 @@ export class WorkerScaler extends EventEmitter {
       };
     }
 
-    const { redisQueueDepth, eventLoopLagMs, memoryPressure } = metrics;
+    const { redisQueueDepth, eventLoopLagMs, memoryPressure, queueGrowthVelocity } = metrics;
     const currentConcurrency = this.state.currentConcurrency;
     const now = this.now();
 
@@ -203,6 +234,21 @@ export class WorkerScaler extends EventEmitter {
         direction: 'scale_up',
         recommendedWorkers: clamp(currentConcurrency + SCALE_UP_STEP),
         reason: `queue backlog ${redisQueueDepth} > ${QUEUE_BACKLOG_THRESHOLD} and event loop lag ${eventLoopLagMs}ms < ${TARGET_EVENT_LOOP_LAG_MS}ms`,
+      };
+    }
+
+    // A fast-growing backlog is a leading indicator of an incoming spike,
+    // worth reacting to before it crosses the absolute depth threshold.
+    if (
+      queueGrowthVelocity !== null &&
+      queueGrowthVelocity > QUEUE_GROWTH_VELOCITY_THRESHOLD &&
+      eventLoopLagMs < TARGET_EVENT_LOOP_LAG_MS
+    ) {
+      return {
+        shouldScale: true,
+        direction: 'scale_up',
+        recommendedWorkers: clamp(currentConcurrency + SCALE_UP_STEP),
+        reason: `queue growing at ${queueGrowthVelocity.toFixed(1)} jobs/sec > ${QUEUE_GROWTH_VELOCITY_THRESHOLD} jobs/sec and event loop lag ${eventLoopLagMs}ms < ${TARGET_EVENT_LOOP_LAG_MS}ms`,
       };
     }
 
