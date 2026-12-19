@@ -24,6 +24,12 @@ export const SECRET_ENV_KEYS: readonly string[] = [
   "ARCHIVE_ACCESS_KEY_ID",
   "BREAK_GLASS_TOKEN_SECRET",
   "THREAT_INTEL_FEEDS",
+  "META_WHATSAPP_ACCESS_TOKEN",
+  "META_WHATSAPP_APP_SECRET",
+  "META_WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+  "DATADOG_API_KEY",
+  "GRAFANA_ONCALL_WEBHOOK_URL",
+  "INCIDENT_IO_API_KEY",
 ];
 
 const envSchema = z.object({
@@ -42,6 +48,24 @@ const envSchema = z.object({
   // it, the Snooze button's click is still verified and recorded, but the
   // modal silently cannot be shown.
   SLACK_BOT_TOKEN: z.string().min(1).optional(),
+  // Meta WhatsApp Business Cloud API (#1177). All three optional so the API
+  // stays bootable without it configured; the dispatcher and webhook route
+  // fail closed (skip / 503) when any is missing, matching Slack's pattern.
+  META_WHATSAPP_ACCESS_TOKEN: z.string().min(1).optional(),
+  META_WHATSAPP_PHONE_NUMBER_ID: z.string().min(1).optional(),
+  // Signs incoming webhook callbacks (X-Hub-Signature-256).
+  META_WHATSAPP_APP_SECRET: z.string().min(1).optional(),
+  // Echoed back during the GET subscription handshake.
+  META_WHATSAPP_WEBHOOK_VERIFY_TOKEN: z.string().min(1).optional(),
+  // SRE incident-management router (#1178). Each is independently optional:
+  // the router only dispatches to the adapters whose config is present, so a
+  // workspace can wire up just one of Datadog/Grafana OnCall/Incident.io.
+  DATADOG_API_KEY: z.string().min(1).optional(),
+  DATADOG_SITE: z.string().min(1).optional().default("datadoghq.com"),
+  GRAFANA_ONCALL_WEBHOOK_URL: z.string().url().optional(),
+  INCIDENT_IO_API_KEY: z.string().min(1).optional(),
+  // Required by Incident.io's Alert Events API alongside the API key.
+  INCIDENT_IO_ALERT_SOURCE_CONFIG_ID: z.string().min(1).optional(),
   REDIS_URL: z.string().url(),
   REDIS_SENTINELS: z.string().optional(),
   REDIS_SENTINEL_ADDRESSES: z.string().optional(),

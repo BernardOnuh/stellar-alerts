@@ -26,6 +26,7 @@ import { alertRulesRoutes } from "./modules/alert-rules/alert-rules.routes";
 import { alertsRoutes } from "./modules/alerts/alerts.routes";
 import { deadLettersRoutes } from "./modules/dead-letters/dead-letters.routes";
 import { discordInteractionsRoutes } from "./modules/discord-interactions";
+import { whatsappRoutes } from "./modules/notifications/whatsapp.routes";
 import { slackRoutes } from "./modules/slack/slack.routes";
 import { slackInteractionsRoutes } from "./modules/slack-interactions";
 import { graphqlRoutes } from "./modules/graphql/graphql.routes";
@@ -266,6 +267,7 @@ export const buildApp = async () => {
   app.register(exportsRoutes);
   app.register(simulationRoutes);
   app.register(discordInteractionsRoutes);
+  app.register(whatsappRoutes);
   app.register(sorobanStateRoutes);
   app.register(wasmAnalyzerRoutes);
   app.register(adminRoutes);
