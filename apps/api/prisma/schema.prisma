@@ -271,6 +271,11 @@ model NotificationPreference {
   // Merchant-customized payment receipt branding (#572), see
   // utils/email-template.ts for the normalized shape.
   emailTemplate     Json?
+  // One-click RFC 8058 "snooze" via a signed email action link (#1129).
+  // While set and in the future, the email dispatcher skips sending to
+  // this user without touching `emailEnabled`, so the mute is temporary
+  // and self-expiring rather than a silent permanent opt-out.
+  emailSnoozedUntil DateTime?
 }
 
 model DeliveryLog {
