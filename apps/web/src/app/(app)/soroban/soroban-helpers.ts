@@ -14,3 +14,9 @@ export function truncateLongXdr(
   const tail = xdr.slice(-12);
   return { truncated: `${head}...${tail}`, isLong: true };
 }
+
+/** localStorage key for the lookup contract ID, scoped to a workspace so
+ * switching workspaces never leaks another workspace's watched contract. */
+export function sorobanWatchedContractStorageKey(workspaceId: string): string {
+  return `stellar-alerts:soroban-watched-contract:${workspaceId}`;
+}
