@@ -14,6 +14,20 @@ from .decryptor import (
     parse_envelope,
     resolve_x25519_private_key,
 )
+from .models import (
+    PaymentEventPayload,
+    SorobanContractEventPayload,
+    WorkspaceWebhookEvent,
+)
+from .verifier import (
+    DEFAULT_TOLERANCE_SECONDS,
+    SIGNATURE_HEADER,
+    TIMESTAMP_HEADER,
+    WebhookReplayError,
+    WebhookSignatureError,
+    WebhookVerificationError,
+)
+from .verifier import WebhookVerifier as WebhookVerifierV2
 
 __all__ = [
     "VerificationResult",
@@ -26,6 +40,20 @@ __all__ = [
     "EPHEMERAL_KEY_HEADER",
     "parse_envelope",
     "resolve_x25519_private_key",
+    # v2 workspace webhook verifier (sdks/python/stellar_alerts_webhook/verifier.py).
+    # Exported as `WebhookVerifierV2` here to avoid shadowing the legacy
+    # nonce-based `WebhookVerifier` above; import `WebhookVerifier` directly
+    # from `stellar_alerts_webhook.verifier` to use it under its own name.
+    "WebhookVerifierV2",
+    "WebhookVerificationError",
+    "WebhookReplayError",
+    "WebhookSignatureError",
+    "DEFAULT_TOLERANCE_SECONDS",
+    "SIGNATURE_HEADER",
+    "TIMESTAMP_HEADER",
+    "PaymentEventPayload",
+    "SorobanContractEventPayload",
+    "WorkspaceWebhookEvent",
 ]
 
 @dataclass
