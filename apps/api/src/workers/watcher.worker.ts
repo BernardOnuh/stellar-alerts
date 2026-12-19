@@ -52,6 +52,8 @@ import { resourceSaturationProfiler, type ProfileInput } from '../modules/soroba
 import { footprintContentionAnalyzer } from '../modules/soroban/footprint-contention.ingestion';
 import type { LedgerInput as FootprintLedgerInput } from '../modules/soroban/footprint-contention.service';
 import { classicAmmWatcher, type HorizonLiquidityPoolOperation } from '../modules/stellar/classic-amm.service';
+import { createSacParityNormalizer, type ParityRecord } from '../modules/soroban/sac-parity-normalizer';
+import { stellarNetwork } from '../config/network';
 import { SignerWatcher, RedisSignerSnapshotStore } from '../modules/stellar/signer-watcher.service';
 import { MonitoredAddressRegistry } from '../lib/radix-index';
 import { scanLedgerOperations, operationMask } from '../lib/xdr-wasm';
@@ -173,6 +175,12 @@ let memoryMonitor: MemoryMonitor | null = null;
 const log = createLogger({ module: 'WatcherWorker' });
 
 /**
+ * #1165: since Protocol 23 a classic payment and the Stellar Asset Contract
+ * event it emits are one movement. Shared by every wallet this worker processes.
+ */
+const sacParityNormalizer = createSacParityNormalizer(stellarNetwork.networkPassphrase);
+
+/**
  * Replies to the supervisor's IPC pings so the worker is not considered
  * frozen and killed (see workers/supervisor.ts heartbeat logic).
  */
@@ -192,6 +200,8 @@ export async function processPaymentRecord(
   options: { skipGapCheck?: boolean } = {}
 ) {
   return tracer.startActiveSpan('watcher.processPaymentRecord', async (span) => {
+    // Undoes the parity sighting if this record fails, so the other layer can still deliver it.
+    let releaseParity: (() => void) | undefined;
     try {
       const txHash: string = getHorizonTxHash(record);
       const recordId = (record as any).id;
@@ -267,6 +277,21 @@ export async function processPaymentRecord(
       if (!amount || !txHash) {
         span.end();
         return;
+      }
+
+      // A classic payment and its SAC bridge event are the same movement: alert once per wallet.
+      // Fail open: the gate only ever suppresses a proven duplicate.
+      try {
+        const parity = await sacParityNormalizer.admit(record as unknown as ParityRecord, wallet.id);
+        releaseParity = parity.release;
+        if (!parity.admit) {
+          log.debug({ txHash, walletId: wallet.id, reason: parity.reason }, '🔁 Skipping SAC/classic duplicate of an already-seen transfer');
+          span.setAttribute('payment.parityDuplicate', true);
+          span.end();
+          return;
+        }
+      } catch (parityErr: unknown) {
+        log.warn({ txHash, err: parityErr instanceof Error ? parityErr.message : String(parityErr) }, 'SAC parity check failed; processing record anyway');
       }
 
       span.setAttribute('payment.txHash', txHash);
@@ -721,6 +746,7 @@ export async function processPaymentRecord(
 
       span.setStatus({ code: SpanStatusCode.OK });
     } catch (err) {
+      releaseParity?.();
       span.setStatus({ code: SpanStatusCode.ERROR, message: String(err) });
       throw err;
     } finally {
