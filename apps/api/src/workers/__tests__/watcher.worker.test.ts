@@ -95,6 +95,14 @@ vi.mock('../../modules/secops/threat-intel.service', () => ({
   threatIntelService: threatIntelMock,
 }));
 
+// SAC metadata normally comes from Soroban RPC; pin it so the SAC-record path never touches the network.
+vi.mock('../../lib/soroban', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/soroban')>();
+  return { ...actual, getSacMetadata: vi.fn().mockResolvedValue({ decimals: 7, symbol: 'XLM' }) };
+});
+
+import { Asset, StrKey } from 'stellar-sdk';
+import { stellarNetwork } from '../../config/network';
 import { prisma } from '../../lib/prisma';
 import { stellar } from '../../lib/stellar';
 import { withWalletLock } from '../../lib/lock';
