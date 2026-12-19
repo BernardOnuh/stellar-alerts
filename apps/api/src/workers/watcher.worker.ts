@@ -47,6 +47,7 @@ import { allowanceSentinelService } from '../modules/soroban/allowance-sentinel.
 import { flashLoanDetector } from '../modules/soroban/flash-loan-detector';
 import { contractGovernanceSentinel } from '../modules/soroban/governance-sentinel.service';
 import { mevArbitrageDetector, type LedgerSwap } from '../modules/soroban/mev-detector';
+import { prngGrindingDetector, type PrngInvocationRecord } from '../modules/soroban/prng-grinding-detector';
 import { feeBumpSentinel, type HorizonFeeBumpRecord } from '../modules/stellar/feebump-sentinel';
 import { resourceSaturationProfiler, type ProfileInput } from '../modules/soroban/resource-profiler';
 import { footprintContentionAnalyzer } from '../modules/soroban/footprint-contention.ingestion';
@@ -1716,6 +1717,14 @@ export async function inspectTransactionForFlashLoans(input: {
   events?: any[];
 }) {
   return flashLoanDetector.analyzeTransaction(input);
+}
+
+/**
+ * Soroban PRNG grinding detector (#1029): feed it every invocation that
+ * reaches a randomized target through a wrapper contract, in ledger order.
+ */
+export async function inspectInvocationForPrngGrinding(input: PrngInvocationRecord) {
+  return prngGrindingDetector.recordInvocation(input);
 }
 
 /**
