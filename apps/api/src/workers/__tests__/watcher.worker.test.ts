@@ -95,6 +95,14 @@ vi.mock('../../modules/secops/threat-intel.service', () => ({
   threatIntelService: threatIntelMock,
 }));
 
+// SAC metadata normally comes from Soroban RPC; pin it so the SAC-record path never touches the network.
+vi.mock('../../lib/soroban', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/soroban')>();
+  return { ...actual, getSacMetadata: vi.fn().mockResolvedValue({ decimals: 7, symbol: 'XLM' }) };
+});
+
+import { Asset, StrKey } from 'stellar-sdk';
+import { stellarNetwork } from '../../config/network';
 import { prisma } from '../../lib/prisma';
 import { stellar } from '../../lib/stellar';
 import { withWalletLock } from '../../lib/lock';
@@ -785,5 +793,90 @@ describe('processPaymentRecord — persisted AlertRule evaluator', () => {
         })
       );
     });
+  });
+});
+
+describe('processPaymentRecord — SAC / classic parity (#1165)', () => {
+  const SENDER = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9));
+  const RECEIVER = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 8));
+  const userWallet = { id: 'wallet-parity', publicKey: RECEIVER, userId: 'user-1' };
+  const NATIVE_SAC = Asset.native().contractId(stellarNetwork.networkPassphrase);
+
+  const classic = (tx: string, id = '7001') => ({
+    ...paymentRecord(id, tx),
+    from: SENDER,
+    to: RECEIVER,
+    amount: '10.0000000',
+  });
+  const sacEvent = (tx: string) => ({
+    type: 'contract_event',
+    contractId: NATIVE_SAC,
+    transaction_hash: tx,
+    created_at: '2026-08-24T10:00:00Z',
+    // The decoded shape fetchContractEventsInRange hands the watcher (the existing SAC parser
+    // does not read raw ScVal topics).
+    topic: [{ symbol: 'transfer' }, SENDER, RECEIVER],
+    value: '100000000',
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Same stateful mocks as the AlertRule suite: each processed record sees no existing row,
+    // then finds the one it just inserted.
+    resetPaymentFindFirstMock();
+    vi.mocked(prisma.payment.findUnique).mockResolvedValue(null as any);
+    vi.mocked(prisma.payment.findUnique)
+      .mockResolvedValueOnce(null as any)
+      .mockResolvedValue({ id: 'payment-1' } as any);
+    vi.mocked(prisma.payment.create).mockResolvedValue({ id: 'payment-1' } as any);
+    vi.mocked(prisma.alertRule.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.notificationPreference.findUnique).mockResolvedValue(null as any);
+    vi.mocked(prisma.outboxEvent.createMany).mockResolvedValue({ count: 2 } as any);
+  });
+
+  const created = () => vi.mocked(prisma.payment.createMany).mock.calls.length + vi.mocked(prisma.payment.create).mock.calls.length;
+
+  it('processes a classic payment and skips the SAC event the same transfer emitted', async () => {
+    const tx = '1a'.repeat(32);
+    await processPaymentRecord(userWallet, classic(tx) as any);
+    const afterClassic = created();
+    expect(afterClassic).toBeGreaterThan(0);
+    await processPaymentRecord(userWallet, sacEvent(tx) as any);
+    expect(created()).toBe(afterClassic);
+  });
+
+  it('processes the SAC event first and skips the classic payment', async () => {
+    const tx = '2b'.repeat(32);
+    await processPaymentRecord(userWallet, sacEvent(tx) as any);
+    const afterSac = created();
+    expect(afterSac).toBeGreaterThan(0);
+    await processPaymentRecord(userWallet, classic(tx) as any);
+    expect(created()).toBe(afterSac);
+  });
+
+  it('does not let one wallet suppress another wallet\'s processing of the same transfer', async () => {
+    const tx = '3c'.repeat(32);
+    await processPaymentRecord(userWallet, classic(tx) as any);
+    const afterFirst = created();
+    await processPaymentRecord({ ...userWallet, id: 'wallet-parity-2' }, sacEvent(tx) as any);
+    expect(created()).toBeGreaterThan(afterFirst);
+  });
+
+  it('lets the other layer deliver the transfer when processing the first one failed', async () => {
+    const tx = '4d'.repeat(32);
+    vi.mocked(prisma.payment.findFirst).mockRejectedValueOnce(new Error('db down'));
+    await expect(processPaymentRecord(userWallet, classic(tx) as any)).rejects.toThrow('db down');
+    const before = created();
+    await processPaymentRecord(userWallet, sacEvent(tx) as any);
+    expect(created()).toBeGreaterThan(before);
+  });
+
+  it('never suppresses a SAC event from a contract that is not a classic asset SAC', async () => {
+    const tx = '5e'.repeat(32);
+    const custom = { ...sacEvent(tx), contractId: 'C' + 'A'.repeat(55) };
+    await processPaymentRecord(userWallet, classic(tx) as any);
+    const before = created();
+    await processPaymentRecord(userWallet, custom as any);
+    expect(created()).toBeGreaterThan(before);
   });
 });
