@@ -47,6 +47,7 @@ import { abiRegistryRoutes } from "./modules/soroban/abi-registry.routes";
 import { authTreeRoutes } from "./modules/soroban/auth-tree.routes";
 import { footprintContentionRoutes } from "./modules/soroban/footprint-contention.routes";
 import { protocolStatusRoutes } from "./modules/stellar/protocol-status.routes";
+import { preflightRoutes } from "./modules/soroban/preflight-sim.routes";
 import { workspaceRoutes } from "./modules/workspaces/workspace.routes";
 import { settlementRoutes } from "./modules/merchant/settlement.routes";
 import { AdaptiveLoadShedder, loadShedderMiddleware } from "./middleware/load-shedder.middleware";
@@ -274,6 +275,7 @@ export const buildApp = async () => {
   app.register(authTreeRoutes);
   app.register(footprintContentionRoutes);
   app.register(protocolStatusRoutes);
+  app.register(preflightRoutes);
 
   return app;
 };
