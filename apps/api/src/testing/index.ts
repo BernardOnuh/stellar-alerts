@@ -24,6 +24,17 @@ export {
   type StellarSeed,
 } from './stellar-seeds';
 export {
+  ALL_EXPERIENCES,
+  ALL_MEMBERSHIP_ROLES,
+  ALL_PLATFORM_ROLES,
+  authHeadersFor,
+  buildMockMembership,
+  buildRbacTestApp,
+  mockWorkspaceMembership,
+  type MockMembershipOptions,
+  type RbacPrincipal,
+} from './rbac-harness';
+export {
   buildMockSorobanEvent,
   buildMockTransferEvent,
   buildMockSwapEvent,
