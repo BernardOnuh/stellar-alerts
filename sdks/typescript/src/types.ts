@@ -112,6 +112,7 @@ export type MultisigSignatureRequiredEnvelope = EnvelopeBase<
  */
 export const OPEN_EVENT_TYPES = [
   'payment.alert',
+  'network.protocol_advisory',
   'payment.dispatched',
   'soroban.resource_usage_alert',
   'soroban.resource_saturation',
