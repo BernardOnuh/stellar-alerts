@@ -107,8 +107,10 @@ import {
   startHorizonSSEStream,
   processPaymentRecord,
   streamMetrics,
+  inspectSorobanCallGraph,
   type StreamConnector,
 } from '../watcher.worker';
+import { xdr, StrKey } from 'stellar-sdk';
 
 function resetPaymentFindFirstMock() {
   let callCount = 0;
@@ -785,5 +787,76 @@ describe('processPaymentRecord — persisted AlertRule evaluator', () => {
         })
       );
     });
+  });
+});
+
+describe('inspectSorobanCallGraph (#725)', () => {
+  const CONTRACT = Buffer.alloc(32, 7);
+
+  function fnEvent(
+    kind: 'fn_call' | 'fn_return',
+    contractId: Buffer,
+    functionName: string,
+    data: xdr.ScVal,
+  ): xdr.DiagnosticEvent {
+    return new xdr.DiagnosticEvent({
+      inSuccessfulContractCall: true,
+      event: new xdr.ContractEvent({
+        ext: new xdr.ExtensionPoint(0),
+        contractId,
+        type: xdr.ContractEventType.diagnostic(),
+        body: new xdr.ContractEventBody(
+          0,
+          new xdr.ContractEventV0({
+            topics: [xdr.ScVal.scvSymbol(kind), xdr.ScVal.scvBytes(contractId), xdr.ScVal.scvSymbol(functionName)],
+            data,
+          }),
+        ),
+      }),
+    });
+  }
+
+  function metaXdr(diagnosticEvents: xdr.DiagnosticEvent[], withSoroban = true): string {
+    const v3 = new xdr.TransactionMetaV3({
+      ext: new xdr.ExtensionPoint(0),
+      txChangesBefore: [],
+      operations: [],
+      txChangesAfter: [],
+      sorobanMeta: withSoroban
+        ? new xdr.SorobanTransactionMeta({
+            ext: new xdr.SorobanTransactionMetaExt(0),
+            events: [],
+            returnValue: xdr.ScVal.scvVoid(),
+            diagnosticEvents,
+          })
+        : null,
+    });
+    return new xdr.TransactionMeta(3, v3).toXDR('base64');
+  }
+
+  it('reconstructs the call graph from a TransactionMetaV3 with diagnostic events', () => {
+    const meta = metaXdr([
+      fnEvent('fn_call', CONTRACT, 'swap', xdr.ScVal.scvVec([])),
+      fnEvent('fn_return', CONTRACT, 'swap', xdr.ScVal.scvVoid()),
+    ]);
+
+    const result = inspectSorobanCallGraph(meta);
+
+    expect(result).not.toBeNull();
+    expect(result!.roots).toHaveLength(1);
+    expect(result!.roots[0].functionName).toBe('swap');
+    expect(result!.roots[0].contractId).toBe(StrKey.encodeContract(CONTRACT));
+  });
+
+  it('returns null when the transaction has no Soroban meta', () => {
+    expect(inspectSorobanCallGraph(metaXdr([], false))).toBeNull();
+  });
+
+  it('returns null when the meta is not v3', () => {
+    expect(inspectSorobanCallGraph(new xdr.TransactionMeta(0, []).toXDR('base64'))).toBeNull();
+  });
+
+  it('returns null instead of throwing on malformed XDR', () => {
+    expect(inspectSorobanCallGraph('not-valid-xdr')).toBeNull();
   });
 });
