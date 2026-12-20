@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { prisma } from '../../lib/prisma';
 import { AuthorizationError, NotFoundError, ValidationError } from '../../lib/errors';
+import type { WorkspaceBranding } from './branding.schema';
 import {
   defaultExperienceForWorkspaceType,
   isExperienceId,
@@ -216,6 +217,42 @@ export class WorkspaceService {
         targetType: 'workspace',
         targetId: workspaceId,
         metadata: { name: trimmedName },
+      },
+    });
+
+    return updated;
+  }
+
+  async updateBranding(
+    workspaceId: string,
+    actorUserId: string,
+    branding: WorkspaceBranding,
+  ) {
+    const existing = (await prisma.workspace.findUnique({ where: { id: workspaceId } })) as
+      | ({ branding?: WorkspaceBranding | null } & Record<string, unknown>)
+      | null;
+    if (!existing) {
+      throw new NotFoundError('Workspace not found.');
+    }
+    const previousBranding = existing.branding ?? null;
+
+    // Prisma client generation is blocked repo-wide by a pre-existing, unrelated
+    // schema issue (missing WorkspaceOwnershipTransfer/ExpectedSettlement/
+    // SettlementOperation models), so the generated client here doesn't yet know
+    // about the `branding` field. This cast is temporary until that's fixed.
+    const updated = await (prisma.workspace.update as (args: unknown) => Promise<unknown>)({
+      where: { id: workspaceId },
+      data: { branding },
+    });
+
+    await prisma.workspaceAuditLog.create({
+      data: {
+        workspaceId,
+        actorUserId,
+        action: 'workspace.branding_updated',
+        targetType: 'workspace',
+        targetId: workspaceId,
+        metadata: { before: previousBranding, after: branding },
       },
     });
 
