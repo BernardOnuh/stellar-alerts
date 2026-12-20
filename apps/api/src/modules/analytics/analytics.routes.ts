@@ -1,5 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { authenticateHook } from '../../middleware/auth.middleware';
+import { requireWorkspacePermission, resolveWorkspaceContext } from '../../middleware/workspace-auth.middleware';
+import { AuthorizationError, ValidationError } from '../../lib/errors';
+import { departmentDigestService, DEPARTMENT_PERIODS } from './department-digest.service';
+import { readDailyDepartmentDigest } from './department-digest.store';
+import type { DepartmentPeriod } from '@stellar-alerts/shared';
 import {
   TIME_SERIES_INTERVALS,
   timeSeriesRollupEngine,
@@ -8,6 +13,26 @@ import {
 
 export async function analyticsRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticateHook);
+
+  app.get<{ Querystring: { period?: string; day?: string } }>('/analytics/departments', {
+    preHandler: [resolveWorkspaceContext, requireWorkspacePermission('analytics:read')],
+  }, async (request, reply) => {
+    const context = request.workspaceContext!;
+    if (context.workspaceType !== 'business' || !context.grantedExperiences.includes('merchant')) {
+      throw new AuthorizationError('Merchant analytics require a Business workspace.');
+    }
+    const { period = '24h', day } = request.query;
+    if (!Object.prototype.hasOwnProperty.call(DEPARTMENT_PERIODS, period)) {
+      throw new ValidationError('period must be 24h, 7d, or 30d.');
+    }
+    if (day !== undefined && request.query.period !== undefined) {
+      throw new ValidationError('Choose either day or period, not both.');
+    }
+    reply.header('Cache-Control', 'private, no-store');
+    return day !== undefined
+      ? readDailyDepartmentDigest(context.workspaceId, day)
+      : departmentDigestService.build(context.workspaceId, period as DepartmentPeriod);
+  });
 
   app.get<{
     Querystring: { interval?: string; from?: string; to?: string; asset?: string; limit?: string };
