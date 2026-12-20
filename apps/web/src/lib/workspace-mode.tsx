@@ -488,8 +488,27 @@ export function WorkspaceModeProvider({
       } catch {
         // ignore
       }
+
+      // Persist the choice server-side (#1077) so it survives across
+      // devices/sessions, not just this browser's localStorage. Local state
+      // has already switched above, so a slow or failed request never
+      // blocks or reverts the UI -- it only affects which workspace a
+      // *future* session without this localStorage entry defaults to.
+      if (accessToken) {
+        fetch(`${API_BASE_URL}/users/me/profile`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ defaultWorkspaceId: target.id }),
+        }).catch(() => {
+          // Best-effort: localStorage already has the active workspace for
+          // this browser, so a failed sync here is not user-visible now.
+        });
+      }
     },
-    [workspaces],
+    [workspaces, accessToken],
   );
 
   const selectExperience = useCallback(

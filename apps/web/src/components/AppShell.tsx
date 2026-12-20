@@ -12,6 +12,7 @@ import { OnboardingWizard } from '@/components/onboarding';
 import { WalletAdapter } from '@/lib/adapters/wallet.adapter';
 import { NotificationsAdapter } from '@/lib/adapters/notifications.adapter';
 import { useBatchReader } from '@/lib/hooks/useBatchReader';
+import { WorkspaceSwitcher } from '@/components/workspace/WorkspaceSwitcher';
 import {
   EXPERIENCES,
   getNavItemsForExperience,
@@ -110,7 +111,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     platformRole,
     onboardingCompletedAt,
     isSidebarCollapsed,
-    selectWorkspace,
     selectExperience,
     toggleSidebarCollapsed,
   } = useWorkspaceMode();
@@ -119,10 +119,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
-  const [isWorkspaceMenuOpen, setIsWorkspaceMenuOpen] = useState(false);
   const [isExperienceMenuOpen, setIsExperienceMenuOpen] = useState(false);
 
-  const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const experienceMenuRef = useRef<HTMLDivElement>(null);
 
   const { isOpen: isShortcutsOpen, setIsOpen: setIsShortcutsOpen } = useKeyboardShortcuts({
@@ -131,18 +129,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => {
-    if (!isWorkspaceMenuOpen && !isExperienceMenuOpen) return;
+    if (!isExperienceMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
-      if (workspaceMenuRef.current && !workspaceMenuRef.current.contains(event.target as Node)) {
-        setIsWorkspaceMenuOpen(false);
-      }
       if (experienceMenuRef.current && !experienceMenuRef.current.contains(event.target as Node)) {
         setIsExperienceMenuOpen(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setIsWorkspaceMenuOpen(false);
         setIsExperienceMenuOpen(false);
       }
     };
@@ -152,7 +146,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isWorkspaceMenuOpen, isExperienceMenuOpen]);
+  }, [isExperienceMenuOpen]);
 
   useEffect(() => {
     if (!isMobileNavOpen) return;
@@ -290,84 +284,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <span className="hidden md:inline-block h-5 w-px bg-white/10 mx-1" aria-hidden="true" />
 
-            {/* Workspace Switcher */}
-            <div className="relative" ref={workspaceMenuRef}>
-              {hasMultipleWorkspaces ? (
-                <button
-                  type="button"
-                  onClick={() => setIsWorkspaceMenuOpen((open) => !open)}
-                  aria-haspopup="menu"
-                  aria-expanded={isWorkspaceMenuOpen}
-                  data-testid="workspace-switcher"
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-gray-200 transition-colors cursor-pointer max-w-[200px]"
-                >
-                  <span className="truncate">{activeWorkspace.name}</span>
-                  <svg
-                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${isWorkspaceMenuOpen ? 'rotate-180' : ''}`}
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-              ) : (
-                <span
-                  data-testid="active-workspace-badge"
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap ${experienceMeta.badgeClass}`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" aria-hidden="true" />
-                  <span className="truncate max-w-[160px]">{cleanWorkspaceLabel}</span>
-                </span>
-              )}
-
-              {isWorkspaceMenuOpen && hasMultipleWorkspaces && (
-                <div
-                  role="menu"
-                  aria-label="Workspaces"
-                  data-testid="workspace-switcher-menu"
-                  className="absolute left-0 mt-2 w-64 rounded-2xl border border-white/10 bg-[#0b0b14]/95 backdrop-blur-xl shadow-2xl p-2 z-50"
-                >
-                  <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-gray-500">
-                    Active Workspace
-                  </div>
-                  {workspaces.map((ws) => {
-                    const isSelected = ws.id === activeWorkspace.id;
-                    return (
-                      <button
-                        key={ws.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isSelected}
-                        data-testid={`workspace-option-${ws.id}`}
-                        onClick={() => {
-                          selectWorkspace(ws.id);
-                          setIsWorkspaceMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-3 py-2 rounded-xl transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                          isSelected
-                            ? 'bg-white/10 text-white'
-                            : 'text-gray-300 hover:bg-white/5 hover:text-white'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold truncate">{ws.name}</div>
-                          <div className="text-[10px] text-gray-400 capitalize">
-                            {ws.type} · {ws.membershipRole}
-                          </div>
-                        </div>
-                        {isSelected && (
-                          <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                          </svg>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            {/* Workspace Switcher (#1077): grouped-by-type dropdown with role
+                badges and keyboard navigation, extracted to its own
+                component. Renders nothing when the user has only one
+                workspace -- the plain badge below covers that case. */}
+            {hasMultipleWorkspaces ? (
+              <WorkspaceSwitcher />
+            ) : (
+              <span
+                data-testid="active-workspace-badge"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap ${experienceMeta.badgeClass}`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[160px]">{cleanWorkspaceLabel}</span>
+              </span>
+            )}
 
             {/* Experience Switcher — ONLY rendered when the active workspace grants 2+ experiences */}
             {hasMultipleExperiences && (
