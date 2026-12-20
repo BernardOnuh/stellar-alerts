@@ -8,6 +8,7 @@ import {
 } from '../../middleware/workspace-auth.middleware';
 import { AuthorizationError, zodValidationError } from '../../lib/errors';
 import { offerOwnership, resolveOwnershipOffer } from './ownership-transfer.service';
+import { businessBrandingSchema, normalizeBranding } from './branding.schema';
 import { workspaceService } from './workspace.service';
 
 const createWorkspaceSchema = z.object({
@@ -134,6 +135,29 @@ export async function workspaceRoutes(app: FastifyInstance) {
         request.params.workspaceId,
         request.user!.id,
         parsed.data,
+      );
+      return reply.send({ success: true, workspace });
+    },
+  );
+
+  // Update business branding (requires workspace:manage)
+  app.patch<{ Params: { workspaceId: string } }>(
+    '/workspaces/:workspaceId/branding',
+    { preHandler: [resolveWorkspaceContext, requireWorkspacePermission('workspace:manage')] },
+    async (request, reply) => {
+      const parsed = businessBrandingSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          error: 'VALIDATION_ERROR',
+          details: parsed.error.flatten(),
+        });
+      }
+
+      const workspace = await workspaceService.updateBranding(
+        request.params.workspaceId,
+        request.user!.id,
+        normalizeBranding(parsed.data),
       );
       return reply.send({ success: true, workspace });
     },

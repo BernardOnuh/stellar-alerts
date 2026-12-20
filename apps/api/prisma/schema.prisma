@@ -1154,6 +1154,11 @@ model Workspace {
   name        String
   type        String                @default("personal") // 'personal' | 'business' | 'project'
   status      String                @default("active")   // 'active' | 'suspended' | 'archived'
+  // Business-workspace merchant branding (#1081): display name, logo,
+  // support email, tax/VAT id, and receipt footer. Shape validated in
+  // branding.schema.ts -- a JSON field so Personal/Project workspaces,
+  // which never populate it, cost no columns.
+  branding    Json?
   createdAt   DateTime              @default(now())
   updatedAt   DateTime              @updatedAt
   members     WorkspaceMember[]

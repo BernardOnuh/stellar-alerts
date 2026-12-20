@@ -1,10 +1,13 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { PaymentDTO, filterPayments, extractAvailableAssets } from '@stellar-alerts/shared';
+import { PaymentDTO, filterPayments, extractAvailableAssets, classifyMemo, isMissingMemo } from '@stellar-alerts/shared';
 import { AddressTruncate } from '@/components/common/AddressTruncate';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { EmptyState } from '@/components/common/EmptyState';
+import { InvoiceMatchBadge } from '@/components/payments/InvoiceMatchBadge';
 import { formatAssetAmount } from './currency';
 import { useCurrencyPreference } from './CurrencyPreference';
+
+type InvoiceFilter = 'ALL' | 'TAGGED' | 'MISSING_MEMO';
 
 interface PaymentTableProps {
   payments: PaymentDTO[];
@@ -22,6 +25,7 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
   const { currency, rates } = useCurrencyPreference();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAsset, setSelectedAsset] = useState('ALL');
+  const [invoiceFilter, setInvoiceFilter] = useState<InvoiceFilter>('ALL');
 
   // Track the previous payment count to detect newly arrived payments for
   // screen reader announcements via the ARIA live region below.
@@ -35,8 +39,12 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
 
   // Client-side filtering logic
   const filteredPayments = useMemo(() => {
-    return filterPayments(payments, searchQuery, selectedAsset);
-  }, [payments, searchQuery, selectedAsset]);
+    const bySearchAndAsset = filterPayments(payments, searchQuery, selectedAsset);
+    if (invoiceFilter === 'ALL') return bySearchAndAsset;
+    if (invoiceFilter === 'MISSING_MEMO') return bySearchAndAsset.filter((p) => isMissingMemo(p.memo));
+    // TAGGED: has a memo and it carries a parseable invoice reference.
+    return bySearchAndAsset.filter((p) => !isMissingMemo(p.memo) && classifyMemo(p.memo).invoiceRef !== null);
+  }, [payments, searchQuery, selectedAsset, invoiceFilter]);
 
   const quarantinedPayments = useMemo(() => {
     return filteredPayments.filter(
@@ -59,9 +67,10 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
   const handleResetFilters = () => {
     setSearchQuery('');
     setSelectedAsset('ALL');
+    setInvoiceFilter('ALL');
   };
 
-  const isFiltered = searchQuery.trim() !== '' || selectedAsset !== 'ALL';
+  const isFiltered = searchQuery.trim() !== '' || selectedAsset !== 'ALL' || invoiceFilter !== 'ALL';
 
   const handleClearAllFilters = () => {
     handleResetFilters();
@@ -72,7 +81,7 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
     const listToExport = filteredPayments.length > 0 || isFiltered ? filteredPayments : payments;
     if (!listToExport || listToExport.length === 0) return;
 
-    const headers = ['ID', 'Wallet ID', 'Tx Hash', 'From Address', 'Amount', 'Asset', 'Memo', 'Received At'];
+    const headers = ['ID', 'Wallet ID', 'Tx Hash', 'From Address', 'Amount', 'Asset', 'Memo', 'Invoice Ref', 'Received At'];
     const rows = listToExport.map((p) => [
       p.id,
       p.walletId,
@@ -81,6 +90,7 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
       p.amount,
       p.asset,
       p.memo || '',
+      classifyMemo(p.memo).invoiceRef || '',
       new Date(p.receivedAt).toISOString(),
     ]);
 
@@ -237,6 +247,26 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
               </div>
             </div>
 
+            <div className="relative min-w-[150px]">
+              <select
+                data-testid="invoice-filter-select"
+                id="invoice-filter-select"
+                aria-label="Filter payments by invoice memo status"
+                value={invoiceFilter}
+                onChange={(e) => setInvoiceFilter(e.target.value as InvoiceFilter)}
+                className="w-full pl-3 pr-8 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 focus-visible:border-cyan-500/80 appearance-none cursor-pointer"
+              >
+                <option value="ALL">All Memos</option>
+                <option value="TAGGED">Tagged Invoices</option>
+                <option value="MISSING_MEMO">Missing Memo</option>
+              </select>
+              <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-slate-400" aria-hidden="true">
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                </svg>
+              </div>
+            </div>
+
             {isFiltered && (
               <button
                 type="button"
@@ -310,6 +340,7 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
                 <th scope="col" className="py-3.5 px-4">Asset</th>
                 <th scope="col" className="py-3.5 px-4">Sender Address</th>
                 <th scope="col" className="py-3.5 px-4">Tx Hash</th>
+                <th scope="col" className="py-3.5 px-4">Memo</th>
                 <th scope="col" className="py-3.5 px-4">Receipt</th>
               </tr>
             </thead>
@@ -396,6 +427,9 @@ export const PaymentTable: React.FC<PaymentTableProps> = ({
                           />
                         )}
                       </span>
+                    </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <InvoiceMatchBadge memo={payment.memo} />
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <a
