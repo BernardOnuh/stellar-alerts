@@ -1388,3 +1388,67 @@ model ThreatIntelMatch {
   @@index([walletId, createdAt])
   @@index([workspaceId, createdAt])
 }
+
+// ── SEP-1 Asset Metadata Drift History (#1210) ─────────────────────────────
+
+model Sep1MetadataSnapshot {
+  id               String   @id @default(cuid())
+  assetCode        String
+  issuer           String
+  issuerDomain     String?
+  sourceUrl        String?
+  // 'OK' | 'NO_HOME_DOMAIN' | 'UNSAFE_HOME_DOMAIN' | 'TOML_UNAVAILABLE' | 'TOML_INVALID' | 'NOT_LISTED' | 'LISTED_FOR_OTHER_ISSUER'
+  retrievalStatus  String
+  // Always marks issuer metadata as unverified external content.
+  trustNotice      String   @default("UNVERIFIED_EXTERNAL_CONTENT")
+  stale            Boolean  @default(false)
+  normalizedFields Json?
+  contentHash      String?
+  errorMessage     String?
+  fetchedAt        DateTime @default(now())
+  createdAt        DateTime @default(now())
+
+  @@index([assetCode, issuer, fetchedAt])
+  @@index([issuer, fetchedAt])
+}
+
+model Sep1MetadataChangeEvent {
+  id                  String   @id @default(cuid())
+  assetCode           String
+  issuer              String
+  issuerDomain        String?
+  sourceUrl           String?
+  // 'INITIAL_SNAPSHOT' | 'DOMAIN_CHANGED' | 'METADATA_CHANGED' | 'ASSET_DELISTED' | 'ISSUER_MISMATCH' | 'FETCH_FAILED' | 'STALE_METADATA'
+  changeType          String
+  material            Boolean  @default(true)
+  previousContentHash String?
+  newContentHash      String?
+  previousFields      Json?
+  newFields           Json?
+  changedFields       String[]
+  // Unique key prevents duplicate change events and duplicate alerts on retries.
+  dedupeKey           String   @unique
+  trustNotice         String   @default("UNVERIFIED_EXTERNAL_CONTENT")
+  observedAt          DateTime @default(now())
+  createdAt           DateTime @default(now())
+
+  @@index([assetCode, issuer, observedAt])
+  @@index([material, observedAt])
+}
+
+model Sep1DriftSubscription {
+  id                     String   @id @default(cuid())
+  workspaceId            String
+  assetCode              String
+  issuer                 String
+  notifyOnMaterialChange Boolean  @default(true)
+  notifyOnFetchFailure   Boolean  @default(false)
+  notifyOnStale          Boolean  @default(true)
+  staleAfterMs           Int      @default(86400000)
+  enabled                Boolean  @default(true)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@unique([workspaceId, assetCode, issuer])
+  @@index([workspaceId, enabled])
+}
