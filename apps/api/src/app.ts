@@ -39,6 +39,7 @@ import { threatIntelRoutes } from "./modules/secops/threat-intel.routes";
 import { anchorRoutes } from "./modules/stellar/anchor.routes";
 import { openApiOptions } from "./openapi.config";
 import { loggerOptions } from "./lib/logger";
+import { horizonPool } from "./lib/horizon-pool";
 import { env } from "./config/env";
 import metricsPlugin from "./plugins/metrics";
 import degradedModePlugin from "./plugins/degraded-mode";
@@ -246,7 +247,12 @@ export const buildApp = async () => {
     const status = allOk ? "ok" : "degraded";
     const statusCode = allOk ? 200 : 503;
 
-    return reply.code(statusCode).send({ status, checks });
+    // Per-provider conformance state from the Horizon probes (#1213). Additive: quarantined providers are not a degraded check by themselves.
+    return reply.code(statusCode).send({
+      status,
+      checks,
+      providers: { horizon: horizonPool.conformanceSnapshot() },
+    });
   });
 
   app.register(authRoutes);

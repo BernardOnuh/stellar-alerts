@@ -76,6 +76,10 @@ export const start = async () => {
     const grpcServer = createGrpcServer(50051);
     grpcServer.start();
 
+    // Startup and scheduled conformance probes for Horizon providers (#1213).
+    const { horizonPool } = await import('./lib/horizon-pool');
+    horizonPool.startHealthProbing();
+
     if (process.env.START_WORKER !== 'false') {
       const { runWatcher } = await import('./workers/watcher.worker');
       runWatcher().catch((err) =>
