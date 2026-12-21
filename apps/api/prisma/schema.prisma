@@ -445,6 +445,10 @@ model WebhookLog {
   responseBody   String?
   durationMs     Float?
   error          String?
+  // Event contract the delivered payload was validated against (#1211). Retries and replays reuse
+  // this version. Null on rows written before schema versioning.
+  eventType      String?
+  schemaVersion  Int?
   sentAt         DateTime @default(now())
   createdAt      DateTime @default(now())
 
