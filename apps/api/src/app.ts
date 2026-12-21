@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import multipart from "@fastify/multipart";
@@ -40,6 +40,7 @@ import { anchorRoutes } from "./modules/stellar/anchor.routes";
 import { openApiOptions } from "./openapi.config";
 import { loggerOptions } from "./lib/logger";
 import { horizonPool } from "./lib/horizon-pool";
+import { applyLifecycleHeaders, rewriteVersionAliasUrl } from "./lib/api-lifecycle";
 import { env } from "./config/env";
 import metricsPlugin from "./plugins/metrics";
 import degradedModePlugin from "./plugins/degraded-mode";
@@ -88,6 +89,10 @@ async function runDeepHealthCheck(
 export const buildApp = async () => {
   // Issue #19: Correlation IDs — read x-request-id header or generate a UUID
   const app = Fastify({
+    // Versioned namespace (#1208): /api/v1/<route> resolves to the unversioned route when no versioned route shadows it.
+    rewriteUrl(this: FastifyInstance, req) {
+      return rewriteVersionAliasUrl(this, req);
+    },
     logger: loggerOptions,
     requestIdLogLabel: "requestId",
     pluginTimeout: 30000,
@@ -176,6 +181,8 @@ export const buildApp = async () => {
   await registerCorrelation(app);
   await registerSecurityHeaders(app);
   app.addHook('onRequest', loadShedderMiddleware(new AdaptiveLoadShedder()));
+  // Deprecation/Sunset/Link headers for declared lifecycle operations (#1208).
+  applyLifecycleHeaders(app);
 
   await app.register(rateLimit, {
     global: true,
