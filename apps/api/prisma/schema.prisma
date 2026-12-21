@@ -883,6 +883,8 @@ model NotificationDelivery {
   @@index([channel])
   @@index([userId])
   @@index([createdAt])
+  @@index([createdAt, id])
+  @@index([channel, status, createdAt])
 }
 
 model NotificationDeliveryAttempt {
