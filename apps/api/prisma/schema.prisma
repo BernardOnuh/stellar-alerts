@@ -121,10 +121,29 @@ model Wallet {
   expectedSettlements ExpectedSettlement[]
   settlementOperations SettlementOperation[]
   alertRules  AlertRule[]
+  balanceSnapshots BalanceSnapshot[]
 
   @@index([userId, createdAt])
   @@index([workspaceId, createdAt])
   @@index([deletedAt])
+}
+
+/// Ledger-referenced balance observation for one wallet, network and asset (#1209).
+/// `asset` is "native" or "CODE:ISSUER". `status` is observed, unavailable or unsupported.
+model BalanceSnapshot {
+  id             String   @id @default(cuid())
+  walletId       String
+  wallet         Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  network        String
+  asset          String
+  status         String
+  amount         String?
+  ledgerSequence Int
+  observedAt     DateTime
+  createdAt      DateTime @default(now())
+
+  @@unique([walletId, network, asset, ledgerSequence])
+  @@index([walletId, observedAt])
 }
 
 model IngestionCursor {
@@ -883,6 +902,8 @@ model NotificationDelivery {
   @@index([channel])
   @@index([userId])
   @@index([createdAt])
+  @@index([createdAt, id])
+  @@index([channel, status, createdAt])
 }
 
 model NotificationDeliveryAttempt {

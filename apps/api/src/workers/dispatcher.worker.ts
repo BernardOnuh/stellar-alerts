@@ -37,6 +37,11 @@ import {
   type MaskingPolicy,
 } from "../modules/webhooks/payload-masker";
 import { EciesPayloadEncryptor, type EciesCurve } from "../utils/ecies";
+import {
+  TransformError,
+  webhookTransformEngine,
+  type TransformExpression,
+} from "../modules/webhooks/transform-engine";
 
 const log = createLogger({ module: "WebhookDispatcherWorker" });
 
@@ -74,6 +79,14 @@ export interface WebhookDispatchJobData {
   encryptionPublicKey?: string;
   /** Recipient key curve; inferred from the key when omitted. */
   encryptionCurve?: EciesCurve;
+  /** Declarative payload transform expression (#1174). */
+  transformExpression?: TransformExpression;
+  /** Optional alias for a JSON object mapping projection. */
+  transformMapping?: Record<string, unknown>;
+  /** Optional alias for a JSON string template. */
+  transformTemplate?: string;
+  /** Optional generic transform alias accepted by newer producers. */
+  transform?: TransformExpression;
 }
 
 export interface WebhookDispatchResult {
@@ -433,10 +446,47 @@ export class DispatcherWorker {
     let payloadStr: string;
     let dispatchHeaders = headers;
     let encrypted = false;
+    let transformed = false;
 
     try {
-      // Mask first, then encrypt (if configured), then sign final wire bytes.
-      const masked = applyMaskingPolicy(payload, maskingPolicy);
+      // Apply declarative transform first, then mask, then encrypt, then sign
+      // the final wire bytes. Transform failures fail closed.
+      const transformSpec =
+        job.data.transformMapping ??
+        job.data.transformExpression ??
+        job.data.transformTemplate ??
+        job.data.transform;
+      if (transformSpec !== undefined) {
+        try {
+          const transformResult = webhookTransformEngine.transform(payload, transformSpec);
+          if (
+            transformResult.output === null ||
+            typeof transformResult.output !== "object" ||
+            Array.isArray(transformResult.output)
+          ) {
+            throw new TransformError(
+              "INVALID_OUTPUT",
+              "Transformed webhook payload must be a JSON object",
+            );
+          }
+          payloadToSend = transformResult.output as Record<string, any>;
+          transformed = true;
+        } catch (err: any) {
+          const code = err instanceof TransformError ? err.code : "transform_error";
+          log.error(
+            { webhookId, url, lane, code, reason: err?.message },
+            "Blocked webhook dispatch: payload transform failed",
+          );
+          return {
+            webhookId,
+            status: "failed",
+            reason: `transform_failed:${code}`,
+            lane,
+          };
+        }
+      }
+
+      const masked = applyMaskingPolicy(payloadToSend, maskingPolicy);
       payloadToSend = masked.payload;
       payloadStr = JSON.stringify(payloadToSend);
 
@@ -466,10 +516,10 @@ export class DispatcherWorker {
         }
       }
 
-      if (masked.maskedCount > 0) {
+      if (masked.maskedCount > 0 || transformed) {
         log.debug(
-          { webhookId, maskedCount: masked.maskedCount, paths: masked.appliedPaths },
-          "Applied webhook field masking policy",
+          { webhookId, maskedCount: masked.maskedCount, paths: masked.appliedPaths, transformed },
+          "Applied webhook payload transform/masking policy",
         );
         const hasStaleSignature = Object.keys(dispatchHeaders).some((h) =>
           SIGNATURE_HEADER_NAMES.includes(h.toLowerCase()),

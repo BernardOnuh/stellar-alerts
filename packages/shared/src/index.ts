@@ -19,7 +19,7 @@ export * from './schemas/vesting';
 export * from './schemas/defi';
 export * from './schemas/alerts';
 export * from './schemas/aml';
-export * from './memo-classifier';
+export * from './schemas/declarative-config';
 
 const dateDTO = z.union([z.date(), z.string()]);
 
@@ -164,3 +164,5 @@ export function extractAvailableAssets(payments: PaymentDTO[]): string[] {
   });
   return ['ALL', ...Array.from(assets).sort()];
 }
+
+export type { DepartmentPeriod, DepartmentAssetTotal, DepartmentDigest } from './department-digest';
