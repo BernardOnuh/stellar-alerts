@@ -6,6 +6,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch --env-file=.env src/server.ts",
+    "dev:department-digest": "tsx --env-file=.env src/workers/department-digest.worker.ts",
     "dev:worker": "tsx watch --env-file=.env src/workers/watcher.worker.ts",
     "dev:indexer": "tsx watch --env-file=.env src/workers/soroban-indexer.worker.ts",
     "indexer:benchmark": "tsx --env-file=.env src/workers/soroban-indexer.worker.ts benchmark",
