@@ -19,7 +19,7 @@ export * from './schemas/vesting';
 export * from './schemas/defi';
 export * from './schemas/alerts';
 export * from './schemas/aml';
-export * from './memo-classifier';
+export * from './schemas/declarative-config';
 
 const dateDTO = z.union([z.date(), z.string()]);
 
