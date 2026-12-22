@@ -6,6 +6,8 @@ import {
   WalletSignerFn,
   buildRuleChangeChallenge,
 } from '../../lib/wallet/signature-guard';
+import { RuleBuilderCanvas } from './RuleBuilderCanvas';
+import { toFlatRuleAST, type RuleTreeAST } from './ruleTree';
 
 export type RuleField = 'amount' | 'asset' | 'sender';
 export type RuleLogic = 'AND' | 'OR';
@@ -34,6 +36,8 @@ interface RuleBuilderProps {
   walletSigner?: WalletSignerFn;
   verifyCryptographically?: boolean;
   apiEndpoint?: string;
+  /** Receives a validated nested tree from the visual (Tree) mode. */
+  onTreeSave?: (ast: RuleTreeAST) => void;
 }
 
 const FIELD_LABELS: Record<RuleField, string> = {
@@ -99,7 +103,9 @@ export const RuleBuilder: React.FC<RuleBuilderProps> = ({
   walletSigner,
   verifyCryptographically = false,
   apiEndpoint,
+  onTreeSave,
 }) => {
+  const [mode, setMode] = useState<'flat' | 'tree'>('flat');
   const [logic, setLogic] = useState<RuleLogic>('AND');
   const [conditions, setConditions] = useState<RuleCondition[]>([makeCondition()]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -161,6 +167,16 @@ export const RuleBuilder: React.FC<RuleBuilderProps> = ({
     onSave(ast);
   };
 
+  const handleTreeSave = (ast: RuleTreeAST) => {
+    onTreeSave?.(ast);
+    // A single AND/OR group of plain conditions also fits the flat endpoint.
+    const flat = toFlatRuleAST(ast);
+    if (flat) {
+      setPreview(flat);
+      onSave(flat);
+    }
+  };
+
   const handleWalletConfirmed = async (
     _signed: SignedRuleMutation,
     headers: Record<string, string>
@@ -218,6 +234,32 @@ export const RuleBuilder: React.FC<RuleBuilderProps> = ({
         </div>
       </div>
 
+      <div className="flex items-center gap-2" role="group" aria-label="Builder mode">
+        {(['flat', 'tree'] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => setMode(option)}
+            aria-pressed={mode === option}
+            className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+              mode === option ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {option === 'flat' ? 'List' : 'Visual tree'}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'tree' && requireWalletSignature && (
+        <p className="text-sm text-amber-400" role="status">
+          Visual trees cannot be saved while a wallet signature is required. Use the list builder.
+        </p>
+      )}
+
+      {mode === 'tree' && !requireWalletSignature && <RuleBuilderCanvas onSave={handleTreeSave} />}
+
+      {mode === 'flat' && (
+        <>
       {errors._root && (
         <p className="text-sm text-red-400" role="alert">
           {errors._root}
@@ -318,6 +360,8 @@ export const RuleBuilder: React.FC<RuleBuilderProps> = ({
             {JSON.stringify(preview, null, 2)}
           </pre>
         </div>
+      )}
+        </>
       )}
 
       <WalletAuthModal

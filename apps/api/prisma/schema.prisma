@@ -121,10 +121,29 @@ model Wallet {
   expectedSettlements ExpectedSettlement[]
   settlementOperations SettlementOperation[]
   alertRules  AlertRule[]
+  balanceSnapshots BalanceSnapshot[]
 
   @@index([userId, createdAt])
   @@index([workspaceId, createdAt])
   @@index([deletedAt])
+}
+
+/// Ledger-referenced balance observation for one wallet, network and asset (#1209).
+/// `asset` is "native" or "CODE:ISSUER". `status` is observed, unavailable or unsupported.
+model BalanceSnapshot {
+  id             String   @id @default(cuid())
+  walletId       String
+  wallet         Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  network        String
+  asset          String
+  status         String
+  amount         String?
+  ledgerSequence Int
+  observedAt     DateTime
+  createdAt      DateTime @default(now())
+
+  @@unique([walletId, network, asset, ledgerSequence])
+  @@index([walletId, observedAt])
 }
 
 model IngestionCursor {
@@ -445,6 +464,10 @@ model WebhookLog {
   responseBody   String?
   durationMs     Float?
   error          String?
+  // Event contract the delivered payload was validated against (#1211). Retries and replays reuse
+  // this version. Null on rows written before schema versioning.
+  eventType      String?
+  schemaVersion  Int?
   sentAt         DateTime @default(now())
   createdAt      DateTime @default(now())
 
@@ -879,6 +902,8 @@ model NotificationDelivery {
   @@index([channel])
   @@index([userId])
   @@index([createdAt])
+  @@index([createdAt, id])
+  @@index([channel, status, createdAt])
 }
 
 model NotificationDeliveryAttempt {
@@ -1154,6 +1179,11 @@ model Workspace {
   name        String
   type        String                @default("personal") // 'personal' | 'business' | 'project'
   status      String                @default("active")   // 'active' | 'suspended' | 'archived'
+  // Business-workspace merchant branding (#1081): display name, logo,
+  // support email, tax/VAT id, and receipt footer. Shape validated in
+  // branding.schema.ts -- a JSON field so Personal/Project workspaces,
+  // which never populate it, cost no columns.
+  branding    Json?
   createdAt   DateTime              @default(now())
   updatedAt   DateTime              @updatedAt
   members     WorkspaceMember[]

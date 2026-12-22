@@ -80,6 +80,7 @@ import {
   ledgerSeqFromPagingToken,
   detectLedgerGap,
 } from '../lib/cursor-recovery';
+import { detectGap, healLedgerGap } from './watcher/gap-healer';
 import {
   HorizonOperationRecord,
   isHorizonPayment,
@@ -200,7 +201,7 @@ function registerSupervisorHeartbeat() {
 export async function processPaymentRecord(
   wallet: { id: string; publicKey: string; userId?: string; workspaceId?: string | null },
   record: HorizonOperationRecord,
-  options: { skipGapCheck?: boolean } = {}
+  options: { skipGapCheck?: boolean; deferCursor?: boolean } = {}
 ) {
   return tracer.startActiveSpan('watcher.processPaymentRecord', async (span) => {
     // Undoes the parity sighting if this record fails, so the other layer can still deliver it.
@@ -425,7 +426,8 @@ export async function processPaymentRecord(
           }
 
           let cursorGap = { hasGap: false, ledgerDelta: 0 };
-          if (pagingToken) {
+          // deferCursor: the GapHealer owns the cursor and advances it only after a full backfill.
+          if (pagingToken && !options.deferCursor) {
             if (options.skipGapCheck) {
               const currentPagingToken =
                 (await tx.ingestionCursor.findUnique({ where: { walletId: wallet.id } }))?.pagingToken ?? null;
@@ -878,6 +880,69 @@ export async function ensureCursor(wallet: {
   return cursor.pagingToken;
 }
 
+const HEAD_LEDGER_CACHE_MS = 10_000;
+let headLedgerCache: { ledger: number; at: number } | null = null;
+
+/** Network head ledger, cached briefly so many wallets in one poll share one Horizon call. */
+async function getCachedHeadLedger(): Promise<number | null> {
+  const now = Date.now();
+  if (headLedgerCache && now - headLedgerCache.at < HEAD_LEDGER_CACHE_MS) return headLedgerCache.ledger;
+  const ledger = await getHeadLedger();
+  if (ledger !== null) headLedgerCache = { ledger, at: now };
+  return ledger;
+}
+
+/**
+ * Backfills ledgers between the wallet's persisted cursor and the network head
+ * (GapHealer, #740). Returns the cursor to continue from. On failure the cursor
+ * is returned unchanged, and the normal catch-up retries on the next poll.
+ */
+async function healWalletLedgerGap(
+  wallet: { id: string; publicKey: string; userId?: string; workspaceId?: string | null },
+  cursor: string,
+): Promise<string> {
+  const head = await getCachedHeadLedger();
+  if (head === null || detectGap(cursor, head) === null) return cursor;
+
+  log.warn(
+    { walletId: wallet.id, head },
+    '🩹 Ledger gap between ingestion cursor and network head, running GapHealer',
+  );
+  try {
+    const result = await healLedgerGap<HorizonOperationRecord>({
+      readCursor: async () =>
+        (await prisma.ingestionCursor.findUnique({ where: { walletId: wallet.id } }))?.pagingToken ?? null,
+      headLedger: async () => head,
+      fetchPage: async (pageCursor, limit) => {
+        const page = await stellar.getPaymentsSinceResult(wallet.publicKey, pageCursor, limit);
+        if (page.allNodesFailed) throw new Error(page.lastError || 'All Horizon nodes unreachable');
+        return page.records;
+      },
+      pagingToken: (record) => getHorizonPagingToken(record) ?? '',
+      ingest: async (record) => {
+        await processPaymentRecord(wallet, record, { skipGapCheck: true, deferCursor: true });
+      },
+      saveCursor: async (token) => {
+        await saveCursor(wallet.id, token, { skipGapCheck: true });
+      },
+    });
+    if (result.status === 'healed') {
+      log.info(
+        { walletId: wallet.id, fetched: result.fetched, ingested: result.ingested, chunks: result.chunks },
+        '✅ GapHealer backfill complete',
+      );
+      return result.cursor;
+    }
+    return cursor;
+  } catch (err) {
+    log.warn(
+      { walletId: wallet.id, err: err instanceof Error ? err.message : String(err) },
+      'GapHealer failed; cursor left unchanged, catch-up will retry',
+    );
+    return cursor;
+  }
+}
+
 export async function processWalletPayments(wallet: { id: string; publicKey: string; userId?: string; workspaceId?: string | null }) {
   return tracer.startActiveSpan('watcher.processWalletPayments', async (span) => {
     try {
@@ -892,6 +957,7 @@ export async function processWalletPayments(wallet: { id: string; publicKey: str
       span.setAttribute('wallet.publicKey', wallet.publicKey);
 
       let cursor = await ensureCursor(wallet);
+      cursor = await healWalletLedgerGap(wallet, cursor);
 
       for (let page = 0; page < MAX_CATCHUP_PAGES; page++) {
         const result = await stellar.getPaymentsSinceResult(wallet.publicKey, cursor, CURSOR_PAGE_SIZE);
