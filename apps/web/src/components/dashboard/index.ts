@@ -18,3 +18,4 @@ export * from "./WalletAlertActivationWizard";
 export * from "./SankeyFlowDiagram";
 export * from "./sankeyLayout";
 export * from "./sankeySampleData";
+export * from "./DeliveryActivityCenter";
